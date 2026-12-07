@@ -1,0 +1,72 @@
+name: Build J2 Prime (SM-G532G) Enhanced 3.18 Kernel
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/**"
+      - "arch/arm/configs/mt6737t-grandpplte_defconfig"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout kernel repository
+        uses: actions/checkout@v4
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev xz-utils make gcc cpio zlib1g git
+
+      - name: Cache AOSP arm-linux-androideabi-4.9 toolchain
+        uses: actions/cache@v4
+        id: tc-cache
+        with:
+          path: ${{ runner.temp }}/tc
+          key: aosp-arm-eabi-4.9-android11
+
+      - name: Fetch AOSP GCC 4.9 toolchain
+        if: steps.tc-cache.outputs.cache-hit != 'true'
+        run: |
+          rm -rf "${{ runner.temp }}/tc"
+          git clone --depth=1 -b android11-release \
+            https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9 \
+            "${{ runner.temp }}/tc"
+
+      - name: Ensure SWAP + ZRAM + OverlayFS + TmpfsXattr + Kprobes flags
+        run: |
+          bash scripts/config --file arch/arm/configs/mt6737t-grandpplte_defconfig \
+            --enable SWAP \
+            --enable ZRAM \
+            --enable ZSMALLOC \
+            --enable CGROUP_FREEZER \
+            --enable BPF \
+            --enable BPF_SYSCALL \
+            --enable BPF_JIT \
+            --enable MODULES \
+            --enable MODULE_UNLOAD \
+            --enable KPROBES \
+            --enable KRETPROBES \
+            --enable OVERLAY_FS \
+            --enable TMPFS \
+            --enable TMPFS_POSIX_ACL \
+            --enable TMPFS_XATTR
+
+      - name: Configure and compile zImage
+        run: |
+          export ARCH=arm
+          export SUBARCH=arm
+          export CROSS_COMPILE="${{ runner.temp }}/tc/bin/arm-linux-androideabi-"
+          export LOCALVERSION="-j2p-enhanced"
+          make O=out mt6737t-grandpplte_defconfig
+          grep -E "^CONFIG_(SWAP|ZRAM|BPF|BPF_SYSCALL|CGROUP_FREEZER|MODULES|KPROBES|KRETPROBES|OVERLAY_FS|TMPFS_XATTR|TMPFS_POSIX_ACL)=" out/.config
+          make O=out HOSTCC="gcc -fcommon" -j"$(nproc)" zImage
+
+      - name: Upload zImage and .config artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: grandppltedx-enhanced-zImage
+          path: |
+            out/arch/arm/boot/zImage
+            out/.config
